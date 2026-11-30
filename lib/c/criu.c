@@ -1644,8 +1644,12 @@ static int send_notify_ack(int socket_fd, int ret)
 
 static void swrk_wait(criu_opts *opts)
 {
-	if (opts->service_comm == CRIU_COMM_BIN)
-		waitpid(opts->swrk_pid, NULL, 0);
+	if (opts->service_comm != CRIU_COMM_BIN)
+		return;
+
+	/* A signal handler in the caller must not leave the worker unreaped. */
+	while (waitpid(opts->swrk_pid, NULL, 0) < 0 && errno == EINTR)
+		;
 }
 
 static int swrk_connect(criu_opts *opts, bool d)
