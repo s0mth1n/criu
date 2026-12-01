@@ -299,6 +299,7 @@ int criu_local_init_opts(criu_opts **o)
 
 	opts->rpc = rpc;
 	opts->notify = NULL;
+	opts->swrk_pid = 0;
 
 	opts->service_comm = CRIU_COMM_BIN;
 	opts->service_binary = strdup(CR_DEFAULT_SERVICE_BIN);
@@ -1652,7 +1653,7 @@ static int send_notify_ack(int socket_fd, int ret)
 
 static void swrk_wait(criu_opts *opts)
 {
-	if (opts->service_comm != CRIU_COMM_BIN)
+	if (opts->service_comm != CRIU_COMM_BIN || opts->swrk_pid <= 0)
 		return;
 
 	/* A signal handler in the caller must not leave the worker unreaped. */
