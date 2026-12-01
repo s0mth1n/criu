@@ -1769,7 +1769,9 @@ static int criu_connect(criu_opts *opts, bool d)
 
 	addr_len += sizeof(addr.sun_family);
 
-	ret = connect(fd, (struct sockaddr *)&addr, addr_len);
+	do {
+		ret = connect(fd, (struct sockaddr *)&addr, addr_len);
+	} while (ret < 0 && errno == EINTR);
 	if (ret < 0) {
 		saved_errno = errno;
 		perror("Can't connect to socket");
