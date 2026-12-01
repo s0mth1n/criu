@@ -17,10 +17,11 @@ static void handler(int sig)
 }
 
 /*
- * Act as the CRIU service worker: answer a VERSION request, then keep
- * signalling the caller while it waits for this process to exit. The
- * caller reaches waitpid() right after the response, so repeating the
- * signal makes sure at least one of them arrives while it is waiting.
+ * Act as the CRIU service worker: signal the caller while it waits for
+ * the response, answer a VERSION request, then keep signalling the caller
+ * while it waits for this process to exit. The caller reaches waitpid()
+ * right after the response, so repeating the signal makes sure at least
+ * one of them arrives while it is waiting.
  */
 static int swrk(int fd)
 {
@@ -32,6 +33,11 @@ static int swrk(int fd)
 
 	if (recv(fd, buf, sizeof(buf), 0) < 0)
 		return 1;
+
+	for (i = 0; i < 10; i++) {
+		usleep(20000);
+		kill(getppid(), SIGUSR1);
+	}
 
 	version.major_number = 4;
 	version.minor_number = 3;
@@ -63,7 +69,10 @@ int main(int argc, char *argv[])
 	if (argc == 3 && !strcmp(argv[1], "swrk"))
 		return swrk(atoi(argv[2]));
 
-	/* Without SA_RESTART, a signal during waitpid() fails it with EINTR. */
+	/*
+	 * Without SA_RESTART, a signal during waiting for the response or
+	 * during waitpid() fails the call with EINTR.
+	 */
 	sigemptyset(&sa.sa_mask);
 	if (sigaction(SIGUSR1, &sa, NULL)) {
 		perror("Can't set SIGUSR1 handler");
