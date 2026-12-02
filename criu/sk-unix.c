@@ -408,8 +408,29 @@ static int dump_one_unix_fd(int lfd, uint32_t id, const struct fd_parms *p)
 	 * accept()-ed. We handle them separately with the "icons"
 	 * (i stands for in-flight, cons -- for connections) things.
 	 */
-	if (sk->rqlen != 0 && sk->state != TCP_LISTEN) {
-		if (dump_sk_queue(lfd, id, SK_QUEUE_REAL_PID))
+	if (sk->state != TCP_LISTEN) {
+		int flags = SK_QUEUE_REAL_PID;
+		bool dump = sk->rqlen != 0;
+
+		/*
+		 * For SOCK_DGRAM the kernel reports rqlen as the length
+		 * of the head packet only, so a queue that starts with a
+		 * zero-length datagram has rqlen == 0. Poll the socket for
+		 * readability instead of peeking it: a recvmsg() probe
+		 * would mark the datagram peeked and dump_sk_queue() would
+		 * skip it.
+		 */
+		if (sk->type == SOCK_DGRAM) {
+			flags |= SK_QUEUE_DGRAM;
+			if (!dump) {
+				int ret = fd_has_data(lfd);
+
+				if (ret < 0)
+					goto err;
+				dump = ret > 0;
+			}
+		}
+		if (dump && dump_sk_queue(lfd, id, flags))
 			goto err;
 	}
 
