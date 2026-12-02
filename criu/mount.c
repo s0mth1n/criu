@@ -3074,9 +3074,19 @@ static char *mount_update_lsm_context(char *mount_opts)
 	char *new_options;
 	int ret;
 
-	old_context = strstr(mount_opts, CONTEXT_OPT);
+	if (!opts.lsm_mount_context)
+		return xstrdup(mount_opts);
 
-	if (!old_context || !opts.lsm_mount_context)
+	/*
+	 * "context=" must match a whole option: fscontext=, defcontext=
+	 * and rootcontext= all end with "context=" and must stay untouched.
+	 */
+	for (old_context = strstr(mount_opts, CONTEXT_OPT);
+	     old_context && old_context != mount_opts && old_context[-1] != ',';
+	     old_context = strstr(old_context + 1, CONTEXT_OPT))
+		;
+
+	if (!old_context)
 		return xstrdup(mount_opts);
 
 	/*
