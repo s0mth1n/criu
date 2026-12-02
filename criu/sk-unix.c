@@ -1,4 +1,5 @@
 #include <sys/socket.h>
+#include <poll.h>
 #include <sys/ioctl.h>
 #include <linux/netlink.h>
 #include <linux/rtnetlink.h>
@@ -324,6 +325,27 @@ err:
 	return -ENOENT;
 }
 
+/*
+ * Poll instead of peeking: a recvmsg() probe would mark a queued
+ * zero-length datagram as peeked and dump_sk_queue() would skip it.
+ */
+static bool unix_sk_poll_readable(int fd)
+{
+	struct pollfd pfd = { .fd = fd, .events = POLLIN };
+	int ret;
+
+	do {
+		ret = poll(&pfd, 1, 0);
+	} while (ret < 0 && errno == EINTR);
+
+	if (ret < 0) {
+		/* Let dump_sk_queue() decide; it exits fine on EAGAIN. */
+		pr_pwarn("poll failed, dumping the queue anyway");
+		return true;
+	}
+	return ret > 0 && (pfd.revents & POLLIN);
+}
+
 static int dump_one_unix_fd(int lfd, uint32_t id, const struct fd_parms *p)
 {
 	struct unix_sk_desc *sk, *peer;
@@ -408,8 +430,18 @@ static int dump_one_unix_fd(int lfd, uint32_t id, const struct fd_parms *p)
 	 * accept()-ed. We handle them separately with the "icons"
 	 * (i stands for in-flight, cons -- for connections) things.
 	 */
-	if (sk->rqlen != 0 && sk->state != TCP_LISTEN) {
-		if (dump_sk_queue(lfd, id, SK_QUEUE_REAL_PID))
+	if (sk->state != TCP_LISTEN &&
+	    (sk->rqlen != 0 || (sk->type == SOCK_DGRAM && unix_sk_poll_readable(lfd)))) {
+		int flags = SK_QUEUE_REAL_PID;
+
+		/*
+		 * For SOCK_DGRAM the kernel reports rqlen as the length
+		 * of the head packet only, so a queue that starts with a
+		 * zero-length datagram has rqlen == 0.
+		 */
+		if (sk->type == SOCK_DGRAM)
+			flags |= SK_QUEUE_DGRAM;
+		if (dump_sk_queue(lfd, id, flags))
 			goto err;
 	}
 
