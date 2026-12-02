@@ -1,0 +1,200 @@
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+
+#include "zdtmtst.h"
+
+const char *test_doc = "Check that queued zero-length datagrams survive restore";
+const char *test_author = "B Srinivas Reddy <sriniv4sreddy@gmail.com>";
+
+#define SK_HEAD_ZERO "\0sk_dgram_zero_head"
+#define SK_HEAD_DATA "\0sk_dgram_zero_data"
+
+static int pipefd[2];
+
+static int make_pair(const char *name, int namelen, int *srv, int *clnt)
+{
+	struct sockaddr_un addr;
+	unsigned int addrlen;
+
+	*srv = socket(PF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK, 0);
+	if (*srv < 0) {
+		pr_perror("socket");
+		return -1;
+	}
+	*clnt = socket(PF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK, 0);
+	if (*clnt < 0) {
+		pr_perror("socket");
+		return -1;
+	}
+
+	addr.sun_family = AF_UNIX;
+	memcpy(addr.sun_path, name, namelen);
+	addrlen = sizeof(addr.sun_family) + namelen;
+
+	if (bind(*srv, (struct sockaddr *)&addr, addrlen)) {
+		pr_perror("bind");
+		return -1;
+	}
+	if (connect(*clnt, (struct sockaddr *)&addr, addrlen)) {
+		pr_perror("connect");
+		return -1;
+	}
+	return 0;
+}
+
+/* Send a zero-length datagram carrying an fd via SCM_RIGHTS. */
+static int send_zero_fd(int via, int fd)
+{
+	struct msghdr h = {};
+	struct cmsghdr *ch;
+	struct iovec iov;
+	char buf[CMSG_SPACE(sizeof(int))] = { 0 };
+	int *fdp;
+
+	h.msg_control = buf;
+	h.msg_controllen = sizeof(buf);
+	ch = CMSG_FIRSTHDR(&h);
+	ch->cmsg_level = SOL_SOCKET;
+	ch->cmsg_type = SCM_RIGHTS;
+	ch->cmsg_len = CMSG_LEN(sizeof(int));
+	fdp = (int *)CMSG_DATA(ch);
+	*fdp = fd;
+	h.msg_iov = &iov;
+	h.msg_iovlen = 1;
+	iov.iov_base = NULL;
+	iov.iov_len = 0;
+
+	if (sendmsg(via, &h, 0))
+		return -1;
+	return 0;
+}
+
+/* Receive one datagram; returns its length and maybe an fd in *fd. */
+static int recv_one(int from, char *data, size_t size, int *fd)
+{
+	struct msghdr h = {};
+	struct cmsghdr *ch;
+	struct iovec iov;
+	char buf[CMSG_SPACE(sizeof(int))] = { 0 };
+	int ret;
+
+	*fd = -1;
+	h.msg_control = buf;
+	h.msg_controllen = sizeof(buf);
+	h.msg_iov = &iov;
+	h.msg_iovlen = 1;
+	iov.iov_base = data;
+	iov.iov_len = size;
+
+	ret = recvmsg(from, &h, 0);
+	if (ret < 0)
+		return ret;
+
+	for (ch = CMSG_FIRSTHDR(&h); ch; ch = CMSG_NXTHDR(&h, ch)) {
+		if (ch->cmsg_level == SOL_SOCKET && ch->cmsg_type == SCM_RIGHTS)
+			*fd = *(int *)CMSG_DATA(ch);
+	}
+	return ret;
+}
+
+int main(int argc, char **argv)
+{
+	int srv1, clnt1, srv2, clnt2, ret, fd;
+	char buf[16];
+
+	test_init(argc, argv);
+
+	if (pipe(pipefd)) {
+		pr_perror("pipe");
+		return 1;
+	}
+
+	if (make_pair(SK_HEAD_ZERO, sizeof(SK_HEAD_ZERO), &srv1, &clnt1) ||
+	    make_pair(SK_HEAD_DATA, sizeof(SK_HEAD_DATA), &srv2, &clnt2))
+		return 1;
+
+	/*
+	 * Queue with a zero-length datagram at the head: the kernel
+	 * reports rqlen == 0 for it, so dump must poll the socket.
+	 */
+	if (send(clnt1, "", 0, 0)) {
+		pr_perror("send zero 1");
+		return 1;
+	}
+	if (send_zero_fd(clnt1, pipefd[0])) {
+		pr_perror("send zero with fd");
+		return 1;
+	}
+	if (send(clnt1, "x", 1, 0) != 1) {
+		pr_perror("send x");
+		return 1;
+	}
+
+	/* Queue with a non-empty head: dump hits the zero-length read. */
+	if (send(clnt2, "y", 1, 0) != 1) {
+		pr_perror("send y");
+		return 1;
+	}
+	if (send(clnt2, "", 0, 0)) {
+		pr_perror("send zero 2");
+		return 1;
+	}
+
+	/* Data for the fd received after restore. */
+	if (write(pipefd[1], "z", 1) != 1) {
+		pr_perror("write pipe");
+		return 1;
+	}
+
+	test_daemon();
+	test_waitsig();
+
+	ret = recv_one(srv1, buf, sizeof(buf), &fd);
+	if (ret != 0 || fd != -1) {
+		fail("first datagram: len %d fd %d", ret, fd);
+		return 1;
+	}
+	ret = recv_one(srv1, buf, sizeof(buf), &fd);
+	if (ret != 0 || fd < 0) {
+		fail("second datagram: len %d fd %d", ret, fd);
+		return 1;
+	}
+	if (read(fd, buf, 1) != 1 || buf[0] != 'z') {
+		fail("received fd does not work");
+		return 1;
+	}
+	ret = recv_one(srv1, buf, sizeof(buf), &fd);
+	if (ret != 1 || buf[0] != 'x') {
+		fail("third datagram: len %d", ret);
+		return 1;
+	}
+
+	ret = recv_one(srv2, buf, sizeof(buf), &fd);
+	if (ret != 1 || buf[0] != 'y') {
+		fail("fourth datagram: len %d", ret);
+		return 1;
+	}
+	ret = recv_one(srv2, buf, sizeof(buf), &fd);
+	if (ret != 0 || fd != -1) {
+		fail("fifth datagram: len %d fd %d", ret, fd);
+		return 1;
+	}
+
+	ret = recv_one(srv1, buf, sizeof(buf), &fd);
+	if (ret != -1 || errno != EAGAIN) {
+		fail("unexpected data on srv1: %d", ret);
+		return 1;
+	}
+	ret = recv_one(srv2, buf, sizeof(buf), &fd);
+	if (ret != -1 || errno != EAGAIN) {
+		fail("unexpected data on srv2: %d", ret);
+		return 1;
+	}
+
+	pass();
+	return 0;
+}
