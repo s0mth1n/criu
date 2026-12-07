@@ -123,11 +123,12 @@ bool handle_vma_plugin(int *fd, struct stat *stat)
 }
 
 static void __parse_vmflags(char *buf, u32 *flags, u64 *madv, int *io_pf,
-			    int *shstk, bool *no_ac)
+			    int *shstk, bool *no_ac, bool *uffd)
 {
 	char *tok;
 
 	*no_ac = true;
+	*uffd = false;
 	if (!buf[0])
 		return;
 
@@ -178,6 +179,10 @@ static void __parse_vmflags(char *buf, u32 *flags, u64 *madv, int *io_pf,
 		if (_vmflag_match(tok, "ac"))
 			*no_ac = false;
 
+		/* The mapping is registered with userfaultfd */
+		if (_vmflag_match(tok, "um") || _vmflag_match(tok, "uw"))
+			*uffd = true;
+
 		/*
 		 * Anything else is just ignored.
 		 */
@@ -190,18 +195,28 @@ void parse_vmflags(char *buf, u32 *flags, u64 *madv, int *io_pf)
 {
 	int shstk = 0;
 	bool no_ac = false;
+	bool uffd = false;
 
-	__parse_vmflags(buf, flags, madv, io_pf, &shstk, &no_ac);
+	__parse_vmflags(buf, flags, madv, io_pf, &shstk, &no_ac, &uffd);
 }
 
-static void parse_vma_vmflags(char *buf, struct vma_area *vma_area)
+static int parse_vma_vmflags(char *buf, struct vma_area *vma_area)
 {
 	int io_pf = 0;
 	int shstk = 0;
 	bool no_ac = false;
+	bool uffd = false;
 
 	__parse_vmflags(buf, &vma_area->e->flags, &vma_area->e->madv, &io_pf,
-			&shstk, &no_ac);
+			&shstk, &no_ac, &uffd);
+
+	/* Pages of a uffd-tracked mapping may not be in memory yet */
+	if (uffd) {
+		pr_err("Mapping %016" PRIx64 "-%016" PRIx64 " is tracked by userfaultfd, "
+		       "its pages may not be in memory yet (unfinished lazy restore?)\n",
+		       vma_area->e->start, vma_area->e->end);
+		return -1;
+	}
 
 	if (shstk)
 		vma_area->e->status |= VMA_AREA_SHSTK;
@@ -236,6 +251,8 @@ static void parse_vma_vmflags(char *buf, struct vma_area *vma_area)
 	 */
 	if ((vma_area->e->flags & MAP_PRIVATE) && (vma_area->e->flags & MAP_DROPPABLE))
 		vma_area->e->flags &= ~MAP_PRIVATE;
+
+	return 0;
 }
 
 static inline int is_anon_shmem_map(dev_t dev)
@@ -853,7 +870,8 @@ int parse_smaps(pid_t pid, struct vm_area_list *vma_area_list, dump_filemap_t du
 		if (!eof && !__is_vma_range_fmt(str)) {
 			if (!strncmp(str, "VmFlags: ", 9)) {
 				BUG_ON(!vma_area);
-				parse_vma_vmflags(&str[9], vma_area);
+				if (parse_vma_vmflags(&str[9], vma_area))
+					goto err;
 				continue;
 			} else
 				continue;
