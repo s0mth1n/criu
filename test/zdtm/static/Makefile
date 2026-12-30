@@ -34,6 +34,7 @@ TST_NOFILE	:=				\
 		mce_kill			\
 		personality00			\
 		timers				\
+		itimer_stopped			\
 		timers01			\
 		timerfd				\
 		timerfd_abs_disarmed		\
