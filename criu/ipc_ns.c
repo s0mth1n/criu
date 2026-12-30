@@ -750,6 +750,20 @@ static int prepare_ipc_msg_queue(struct cr_img *img, const IpcMsgEntry *msq)
 		pr_err("Failed to update message queue messages\n");
 		return ret;
 	}
+
+	/*
+	 * Set the size after the messages are in, the queue can hold more
+	 * than it if the size was lowered after they were sent.
+	 */
+	msqid.msg_qbytes = msq->qbytes;
+	if (msgctl(id, IPC_SET, &msqid)) {
+		/* msgmnb could not be raised, see prepare_ipc_msg() */
+		if (errno != EPERM) {
+			pr_perror("Failed to set msq queue size");
+			return -errno;
+		}
+		pr_warn("Can't set size of msq queue %d to %u\n", id, msq->qbytes);
+	}
 	return 0;
 }
 
@@ -757,11 +771,33 @@ static int prepare_ipc_msg(int pid)
 {
 	int ret;
 	struct cr_img *img;
+	u32 msgmnb, max_msgmnb = INT_MAX;
+	struct sysctl_req get_req[] = {
+		{ "kernel/msgmnb", &msgmnb, CTL_U32 },
+	};
+	struct sysctl_req raise_req[] = {
+		{ "kernel/msgmnb", &max_msgmnb, CTL_U32, CTL_FLAGS_IPC_EACCES_SKIP },
+	};
+	struct sysctl_req put_req[] = {
+		{ "kernel/msgmnb", &msgmnb, CTL_U32, CTL_FLAGS_IPC_EACCES_SKIP },
+	};
 
 	pr_info("Restoring IPC message queues\n");
 	img = open_image(CR_FD_IPCNS_MSG, O_RSTR, pid);
 	if (!img)
 		return -1;
+
+	/*
+	 * A new queue takes its size from msgmnb. Make it as large as
+	 * possible while the queues are filled, raising the size of an
+	 * existing one needs CAP_SYS_RESOURCE in the initial user namespace.
+	 */
+	ret = sysctl_op(get_req, ARRAY_SIZE(get_req), CTL_READ, CLONE_NEWIPC);
+	if (ret < 0)
+		goto err;
+	ret = sysctl_op(raise_req, ARRAY_SIZE(raise_req), CTL_WRITE, CLONE_NEWIPC);
+	if (ret < 0)
+		goto err;
 
 	while (1) {
 		IpcMsgEntry *msq;
@@ -785,6 +821,10 @@ static int prepare_ipc_msg(int pid)
 			goto err;
 		}
 	}
+
+	ret = sysctl_op(put_req, ARRAY_SIZE(put_req), CTL_WRITE, CLONE_NEWIPC);
+	if (ret < 0)
+		goto err;
 
 	close_image(img);
 	return 0;
