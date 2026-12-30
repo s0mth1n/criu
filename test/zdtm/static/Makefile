@@ -65,6 +65,7 @@ TST_NOFILE	:=				\
 		sock_filter00			\
 		sock_filter01			\
 		msgque				\
+		msgque_limits			\
 		inotify_system			\
 		inotify_system_nodel		\
 		shm				\
