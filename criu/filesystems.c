@@ -425,8 +425,12 @@ int binfmt_misc_restore_sandboxed(pid_t pid, BinfmtMiscEntry **bmes, size_t n)
 		goto close_mnt_fd;
 	}
 
-	for (i = 0; i < n; i++) {
-		ret = binfmt_misc_restore_bme(mnt_fd, bmes[i], buf);
+	/*
+	 * The entry registered last is matched and listed first, so the
+	 * image starts with it. Register them in the reverse order.
+	 */
+	for (i = n; i > 0; i--) {
+		ret = binfmt_misc_restore_bme(mnt_fd, bmes[i - 1], buf);
 		if (ret < 0)
 			break;
 	}
