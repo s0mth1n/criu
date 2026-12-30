@@ -29,10 +29,6 @@
 #define KEY key
 #endif
 
-#ifndef MSGMAX
-#define MSGMAX 8192
-#endif
-
 #ifndef MSG_COPY
 #define MSG_COPY 040000
 #endif
@@ -661,36 +657,40 @@ err:
 
 static int prepare_ipc_msg_queue_messages(struct cr_img *img, const IpcMsgEntry *msq)
 {
+	struct msgbuf *data = NULL;
 	IpcMsg *msg = NULL;
 	int msg_nr = 0;
 	int ret = 0;
 
 	while (msg_nr < msq->qnum) {
-		struct msgbuf {
-			long mtype;
-			char mtext[MSGMAX];
-		} data;
+		struct msgbuf *tmp;
+		size_t rounded;
 
 		ret = pb_read_one(img, &msg, PB_IPCNS_MSG);
-		if (ret <= 0)
-			return -EIO;
-
-		pr_info_ipc_msg(msg_nr, msg);
-
-		if (msg->msize > MSGMAX) {
-			ret = -1;
-			pr_err("Unsupported message size: %d (MAX: %d)\n", msg->msize, MSGMAX);
+		if (ret <= 0) {
+			ret = -EIO;
 			break;
 		}
 
-		ret = read_img_buf(img, data.mtext, round_up(msg->msize, sizeof(u64)));
+		pr_info_ipc_msg(msg_nr, msg);
+
+		/* The limit is msgmax of the namespace, not a constant */
+		rounded = round_up((size_t)msg->msize, sizeof(u64));
+		tmp = xrealloc(data, sizeof(*data) + rounded);
+		if (!tmp) {
+			ret = -ENOMEM;
+			break;
+		}
+		data = tmp;
+
+		ret = read_img_buf(img, data->mtext, rounded);
 		if (ret < 0) {
 			pr_err("Failed to read IPC message data\n");
 			break;
 		}
 
-		data.mtype = msg->mtype;
-		ret = msgsnd(msq->desc->id, &data, msg->msize, IPC_NOWAIT);
+		data->mtype = msg->mtype;
+		ret = msgsnd(msq->desc->id, data, msg->msize, IPC_NOWAIT);
 		if (ret < 0) {
 			pr_perror("Failed to send IPC message");
 			ret = -errno;
@@ -701,6 +701,7 @@ static int prepare_ipc_msg_queue_messages(struct cr_img *img, const IpcMsgEntry 
 
 	if (msg)
 		ipc_msg__free_unpacked(msg, NULL);
+	xfree(data);
 	return ret;
 }
 
