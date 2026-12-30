@@ -17,7 +17,8 @@ const char *test_author = "Andrew Vagin <avagin@parallels.com>";
 
 int main(int argc, char **argv)
 {
-	int ssk, bsk, csk, dsk;
+	int ssk, bsk, csk, dsk, ksk;
+	socklen_t len;
 	struct sockaddr_nl addr;
 	struct msghdr msg;
 	struct {
@@ -83,9 +84,33 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
+	/* Connected to the kernel, without a group */
+	ksk = socket(PF_NETLINK, SOCK_RAW, NETLINK_KOBJECT_UEVENT);
+	if (ksk < 0) {
+		pr_perror("Can't create uevent socket");
+		return 1;
+	}
+
+	addr.nl_pid = 0;
+	addr.nl_groups = 0;
+	if (connect(ksk, (struct sockaddr *)&addr, sizeof(struct sockaddr_nl))) {
+		pr_perror("connect");
+		return 1;
+	}
+
 	test_daemon();
 
 	test_waitsig();
+
+	len = sizeof(addr);
+	if (getpeername(ksk, (struct sockaddr *)&addr, &len)) {
+		pr_perror("getpeername");
+		return 1;
+	}
+	if (addr.nl_pid || addr.nl_groups) {
+		fail("Connected to pid %u groups %#x after restore", addr.nl_pid, addr.nl_groups);
+		return 1;
+	}
 
 	req.hdr.nlmsg_len = sizeof(req);
 	req.hdr.nlmsg_type = 0x1234;
