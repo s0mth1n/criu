@@ -518,6 +518,7 @@ TST_DIR		=				\
 		mntns_deleted			\
 		unlink_regular00		\
 		mnt_enablefs			\
+		binfmt_misc_order		\
 		autofs				\
 		del_standalone_un		\
 		del_standalone_un_seqpacket	\
