@@ -18,7 +18,7 @@ static inline int timeval_valid(struct timeval *tv)
 	return (tv->tv_sec >= 0) && ((unsigned long)tv->tv_usec < USEC_PER_SEC);
 }
 
-static inline int decode_itimer(char *n, ItimerEntry *ie, struct itimerval *val)
+static inline int decode_itimer(char *n, ItimerEntry *ie, struct itimerval *val, int which)
 {
 	if (ie->isec == 0 && ie->iusec == 0 && ie->vsec == 0 && ie->vusec == 0) {
 		memzero_p(val);
@@ -33,10 +33,13 @@ static inline int decode_itimer(char *n, ItimerEntry *ie, struct itimerval *val)
 		return -1;
 	}
 
-	if (ie->vsec == 0 && ie->vusec == 0) {
+	if (which == ITIMER_REAL && ie->vsec == 0 && ie->vusec == 0) {
 		/*
 		 * Remaining time was too short. Set it to
 		 * interval to make the timer armed and work.
+		 *
+		 * Only for ITIMER_REAL, a CPU-time timer with a zero
+		 * value is stopped.
 		 */
 		val->it_value.tv_sec = ie->isec;
 		val->it_value.tv_usec = ie->iusec;
@@ -77,7 +80,7 @@ int prepare_itimers_from_fd(int pid, struct task_restore_args *args)
 	ret = pb_read_one(img, &ie, PB_ITIMER);
 	if (ret < 0)
 		goto out;
-	ret = decode_itimer("real", ie, &args->itimers[0]);
+	ret = decode_itimer("real", ie, &args->itimers[0], ITIMER_REAL);
 	itimer_entry__free_unpacked(ie, NULL);
 	if (ret < 0)
 		goto out;
@@ -85,7 +88,7 @@ int prepare_itimers_from_fd(int pid, struct task_restore_args *args)
 	ret = pb_read_one(img, &ie, PB_ITIMER);
 	if (ret < 0)
 		goto out;
-	ret = decode_itimer("virt", ie, &args->itimers[1]);
+	ret = decode_itimer("virt", ie, &args->itimers[1], ITIMER_VIRTUAL);
 	itimer_entry__free_unpacked(ie, NULL);
 	if (ret < 0)
 		goto out;
@@ -93,7 +96,7 @@ int prepare_itimers_from_fd(int pid, struct task_restore_args *args)
 	ret = pb_read_one(img, &ie, PB_ITIMER);
 	if (ret < 0)
 		goto out;
-	ret = decode_itimer("prof", ie, &args->itimers[2]);
+	ret = decode_itimer("prof", ie, &args->itimers[2], ITIMER_PROF);
 	itimer_entry__free_unpacked(ie, NULL);
 	if (ret < 0)
 		goto out;
@@ -110,9 +113,9 @@ int prepare_itimers(int pid, struct task_restore_args *args, CoreEntry *core)
 	if (!tte)
 		return prepare_itimers_from_fd(pid, args);
 
-	ret |= decode_itimer("real", tte->real, &args->itimers[0]);
-	ret |= decode_itimer("virt", tte->virt, &args->itimers[1]);
-	ret |= decode_itimer("prof", tte->prof, &args->itimers[2]);
+	ret |= decode_itimer("real", tte->real, &args->itimers[0], ITIMER_REAL);
+	ret |= decode_itimer("virt", tte->virt, &args->itimers[1], ITIMER_VIRTUAL);
+	ret |= decode_itimer("prof", tte->prof, &args->itimers[2], ITIMER_PROF);
 
 	return ret;
 }

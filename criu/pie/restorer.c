@@ -3105,13 +3105,16 @@ __visible long __export_restore_task(struct task_restore_args *args)
 	 * code below doesn't fail due to bad timing values.
 	 */
 
-#define itimer_armed(args, i) (args->itimers[i].it_value.tv_sec || args->itimers[i].it_value.tv_usec)
+	/* A stopped CPU-time timer has a zero value, but keeps its interval */
+#define itimer_set(args, i)                                                       \
+	(args->itimers[i].it_value.tv_sec || args->itimers[i].it_value.tv_usec || \
+	 args->itimers[i].it_interval.tv_sec || args->itimers[i].it_interval.tv_usec)
 
-	if (itimer_armed(args, 0))
+	if (itimer_set(args, 0))
 		sys_setitimer(ITIMER_REAL, &args->itimers[0], NULL);
-	if (itimer_armed(args, 1))
+	if (itimer_set(args, 1))
 		sys_setitimer(ITIMER_VIRTUAL, &args->itimers[1], NULL);
-	if (itimer_armed(args, 2))
+	if (itimer_set(args, 2))
 		sys_setitimer(ITIMER_PROF, &args->itimers[2], NULL);
 
 	restore_posix_timers(args);
