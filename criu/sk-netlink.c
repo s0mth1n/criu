@@ -239,7 +239,7 @@ static int open_netlink_sk(struct file_desc *d, int *new_fd)
 
 	if (nse->state == NETLINK_CONNECTED) {
 		addr.nl_family = AF_NETLINK;
-		addr.nl_groups = 1 << (nse->dst_group - 1);
+		addr.nl_groups = nse->dst_group ? 1U << (nse->dst_group - 1) : 0;
 		addr.nl_pid = nse->dst_portid;
 		if (connect(sk, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
 			pr_perror("Can't connect netlink socket");
