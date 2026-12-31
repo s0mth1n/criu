@@ -548,6 +548,20 @@ static int libsoccr_set_sk_data_noq(struct libsoccr_sk *sk, struct libsoccr_sk_d
 		opts[onr].opt_code = TCPOPT_WINDOW;
 		opts[onr].opt_val = data->snd_wscale + (data->rcv_wscale << 16);
 		onr++;
+	} else {
+		/*
+		 * The peer did not offer window scaling, so both scales have to
+		 * stay 0. Leaving the option out is not the same thing: the scale
+		 * is the one the kernel picked when this socket was connected, and
+		 * it was connected with the buffers raised to INT_MAX / 2 for the
+		 * restore, so it can be as large as 14. A peer that does not scale
+		 * then reads the window field of our segments literally and may
+		 * send only a few bytes at a time.
+		 */
+		logd("\t\tWill set snd_wscale and rcv_wscale to 0\n");
+		opts[onr].opt_code = TCPOPT_WINDOW;
+		opts[onr].opt_val = 0;
+		onr++;
 	}
 
 	if (data->opt_mask & TCPI_OPT_TIMESTAMPS) {
